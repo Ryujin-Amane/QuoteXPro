@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     reply_mode: Literal["parent", "command"] = Field(default="parent")
 
     default_font: str = Field(default="Roboto")
-    default_theme: str = Field(default="dark")
+    default_theme: str = Field(default="telegram")
     default_output_mode: Literal["sticker", "photo", "both"] = Field(default="sticker")
 
     rate_limit_per_min: int = Field(default=10, ge=1, le=120)

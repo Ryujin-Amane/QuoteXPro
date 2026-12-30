@@ -27,7 +27,7 @@ services:
       - key: DEFAULT_FONT
         value: Roboto
       - key: DEFAULT_THEME
-        value: dark
+        value: telegram
       - key: RATE_LIMIT_PER_MIN
         value: "10"
       - key: USER_COOLDOWN_SEC

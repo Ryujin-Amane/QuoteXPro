@@ -39,7 +39,7 @@ async def run() -> None:
     await renderer.emojis.prefetch_for_texts([i.text for i in items])
     spec = QuoteSpec(
         items=items,
-        theme="dark",
+        theme="telegram",
         font_name="Roboto",
         output_kind="sticker",
     )
@@ -47,7 +47,7 @@ async def run() -> None:
     (out_dir / "sample_quote.webp").write_bytes(res.data)
     print(f"Rendered sample_quote.webp: {res.width}x{res.height}, {len(res.data)} bytes, format={res.format}")
 
-    cat = renderer.render_font_catalog(theme="dark")
+    cat = renderer.render_font_catalog(theme="telegram")
     (out_dir / "font_catalog.webp").write_bytes(cat.data)
     print(f"Rendered font_catalog.webp: {cat.width}x{cat.height}, {len(cat.data)} bytes")
 

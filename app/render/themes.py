@@ -83,20 +83,20 @@ THEMES: dict[str, ThemePalette] = {
     ),
     "telegram": ThemePalette(
         name="telegram",
-        description="Telegram night blue",
-        bubble_bg=(24, 37, 51, 252),
-        bubble_border=(43, 66, 92, 210),
-        reply_bg=(34, 52, 72, 240),
-        reply_accent=(100, 181, 246, 255),
-        text_primary=(242, 246, 250, 255),
-        text_secondary=(132, 158, 184, 255),
-        link_color=(100, 181, 246, 255),
-        code_bg=(16, 25, 36, 255),
+        description="Telegram Desktop dark-blue bubble",
+        bubble_bg=(33, 45, 59, 255),
+        bubble_border=(48, 66, 86, 90),
+        reply_bg=(44, 62, 82, 245),
+        reply_accent=(106, 181, 247, 255),
+        text_primary=(245, 248, 252, 255),
+        text_secondary=(126, 148, 171, 255),
+        link_color=(106, 181, 247, 255),
+        code_bg=(23, 33, 43, 255),
         code_text=(144, 224, 239, 255),
         spoiler_bg=(60, 86, 112, 255),
-        quote_rail=(100, 181, 246, 255),
-        quote_bg=(30, 47, 66, 235),
-        photo_canvas_bg=(14, 22, 33, 255),
+        quote_rail=(106, 181, 247, 255),
+        quote_bg=(40, 56, 74, 240),
+        photo_canvas_bg=(15, 23, 33, 255),
         sender_palette=TELEGRAM_SENDER_COLORS,
     ),
     "midnight": ThemePalette(
@@ -158,8 +158,8 @@ THEMES: dict[str, ThemePalette] = {
 
 def get_theme(name: str | None) -> ThemePalette:
     if not name:
-        return THEMES["dark"]
-    return THEMES.get(name.strip().lower(), THEMES["dark"])
+        return THEMES["telegram"]
+    return THEMES.get(name.strip().lower(), THEMES["telegram"])
 
 
 def sender_color(palette: ThemePalette, sender_id: int) -> tuple[int, int, int, int]:

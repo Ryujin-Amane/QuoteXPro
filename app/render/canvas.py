@@ -22,6 +22,7 @@ PHOTO_MAX_SIDE = 1024
 class _PreparedItem:
     item: QuoteItem
     show_header: bool
+    has_tail: bool
     reply_name: str | None
     reply_lines: list[str]
     lines: list[VisualLine]
@@ -29,6 +30,7 @@ class _PreparedItem:
     bubble_width: int
     bubble_height: int
     content_width: int
+    inline_timestamp: bool
 
 
 class PillowQuoteRenderer:
@@ -40,20 +42,20 @@ class PillowQuoteRenderer:
 
     # All layout metrics are defined at 2x supersample resolution for crisp text & rounded corners.
     CANVAS_PAD = 20
-    AVATAR_SIZE = 72
-    AVATAR_GAP = 14
-    BUBBLE_MAX_WIDTH = 620
-    BUBBLE_MIN_WIDTH = 220
-    BUBBLE_PAD_X = 26
-    BUBBLE_PAD_Y = 20
-    BUBBLE_RADIUS = 28
-    BUBBLE_GAP = 14
+    AVATAR_SIZE = 74
+    AVATAR_GAP = 18
+    BUBBLE_MAX_WIDTH = 640
+    BUBBLE_MIN_WIDTH = 160
+    BUBBLE_PAD_X = 24
+    BUBBLE_PAD_Y = 16
+    BUBBLE_RADIUS = 32
+    BUBBLE_GAP = 10
 
     NAME_SIZE = 28
     TEXT_SIZE = 30
     MONO_SIZE = 26
     META_SIZE = 20
-    REPLY_SIZE = 23
+    REPLY_SIZE = 24
 
     def __init__(
         self,
@@ -74,7 +76,16 @@ class PillowQuoteRenderer:
         prepared = [
             self._prepare_item(
                 item=item,
-                show_header=(idx == 0 or items[idx - 1].sender_id != item.sender_id or items[idx - 1].sender_name != item.sender_name),
+                show_header=(
+                    idx == 0
+                    or items[idx - 1].sender_id != item.sender_id
+                    or items[idx - 1].sender_name != item.sender_name
+                ),
+                has_tail=(
+                    idx == len(items) - 1
+                    or items[idx + 1].sender_id != item.sender_id
+                    or items[idx + 1].sender_name != item.sender_name
+                ),
                 font_name=canonical_font,
             )
             for idx, item in enumerate(items)
@@ -94,13 +105,8 @@ class PillowQuoteRenderer:
         avatar_font = self.fonts.get_font(canonical_font, 30, bold=True)
         cur_y = self.CANVAS_PAD
 
-        for idx, p in enumerate(prepared):
-            is_last_of_group = (
-                idx == len(prepared) - 1
-                or prepared[idx + 1].item.sender_id != p.item.sender_id
-                or prepared[idx + 1].item.sender_name != p.item.sender_name
-            )
-            if is_last_of_group:
+        for p in prepared:
+            if p.has_tail:
                 av = make_circular_avatar(
                     size=self.AVATAR_SIZE,
                     sender_id=p.item.sender_id,
@@ -193,6 +199,7 @@ class PillowQuoteRenderer:
         *,
         item: QuoteItem,
         show_header: bool,
+        has_tail: bool,
         font_name: str,
     ) -> _PreparedItem:
         max_content_w = self.BUBBLE_MAX_WIDTH - self.BUBBLE_PAD_X * 2
@@ -205,19 +212,16 @@ class PillowQuoteRenderer:
         header_w = 0.0
         if show_header:
             header_w = self._measure_rich_text(item.sender_name, name_font, self.NAME_SIZE)
-            if item.sender_username:
-                header_w += 12 + measure_text(meta_font, f"@{item.sender_username}")
 
         reply_name: str | None = None
         reply_lines: list[str] = []
         reply_w = 0.0
         if item.reply_preview is not None:
             reply_name = item.reply_preview.sender_name
-            reply_w = measure_text(reply_name_font, reply_name) + 28
+            reply_w = self._measure_rich_text(reply_name, reply_name_font, self.REPLY_SIZE) + 28
             snippet = item.reply_preview.text.replace("\n", " ").strip() or "[Media]"
             if len(snippet) > 90:
                 snippet = snippet[:87] + "..."
-            # Single-line or 2-line truncated preview
             r_runs = build_styled_runs(snippet, None)
             wrapped_r = wrap_runs(
                 r_runs,
@@ -229,7 +233,7 @@ class PillowQuoteRenderer:
             for wl in wrapped_r[:2]:
                 txt = "".join(seg.text for seg in wl.segments)
                 reply_lines.append(txt)
-                reply_w = max(reply_w, measure_text(reply_font, txt) + 28)
+                reply_w = max(reply_w, self._measure_rich_text(txt, reply_font, self.REPLY_SIZE) + 28)
 
         runs = build_styled_runs(item.text, item.entities)
         lines = wrap_runs(
@@ -241,11 +245,14 @@ class PillowQuoteRenderer:
         )
 
         text_w = 0.0
-        for line in lines:
+        last_line_w = 0.0
+        for idx_l, line in enumerate(lines):
             lw = sum(seg.width for seg in line.segments)
             if line.is_blockquote:
                 lw += 20
             text_w = max(text_w, lw)
+            if idx_l == len(lines) - 1:
+                last_line_w = lw
 
         media_h = 0
         media_w = 0
@@ -253,28 +260,36 @@ class PillowQuoteRenderer:
             media_w, media_h = self._measure_media(item.media, max_content_w)
 
         time_w = measure_text(meta_font, item.timestamp_label) if item.timestamp_label else 0.0
+        inline_ts = bool(
+            item.timestamp_label
+            and lines
+            and not lines[-1].is_pre
+            and (last_line_w + 22 + time_w) <= max_content_w
+        )
+        effective_text_w = max(text_w, last_line_w + 22 + time_w) if inline_ts else text_w
 
-        content_w = int(max(header_w, reply_w, text_w, media_w, time_w + 16))
+        content_w = int(max(header_w, reply_w, effective_text_w, media_w, time_w + 8))
         content_w = max(self.BUBBLE_MIN_WIDTH - self.BUBBLE_PAD_X * 2, min(max_content_w, content_w))
         bubble_w = content_w + self.BUBBLE_PAD_X * 2
 
         # Compute vertical height
         h = self.BUBBLE_PAD_Y
         if show_header:
-            h += self.NAME_SIZE + 12
+            h += self.NAME_SIZE + 8
         if reply_name is not None:
-            h += 14 + self.REPLY_SIZE + (len(reply_lines) * int(self.REPLY_SIZE * 1.25)) + 16
+            h += 12 + self.REPLY_SIZE + (len(reply_lines) * int(self.REPLY_SIZE * 1.22)) + 14
         if media_h > 0:
-            h += media_h + (14 if lines else 4)
+            h += media_h + (12 if lines else 4)
         if lines:
             h += int(sum(line.height for line in lines))
-        if item.timestamp_label:
-            h += 32
+        if item.timestamp_label and not inline_ts:
+            h += 24
         h += self.BUBBLE_PAD_Y
 
         return _PreparedItem(
             item=item,
             show_header=show_header,
+            has_tail=has_tail,
             reply_name=reply_name,
             reply_lines=reply_lines,
             lines=lines,
@@ -282,6 +297,7 @@ class PillowQuoteRenderer:
             bubble_width=bubble_w,
             bubble_height=h,
             content_width=content_w,
+            inline_timestamp=inline_ts,
         )
 
     def _measure_media(self, media: MediaPreview, max_w: int) -> tuple[int, int]:
@@ -313,60 +329,63 @@ class PillowQuoteRenderer:
         palette: ThemePalette,
         font_name: str,
     ) -> None:
+        r = self.BUBBLE_RADIUS
+        x2 = x + p.bubble_width
+        y2 = y + p.bubble_height
+        # Telegram-style rounded bubble (square bottom-left corner when speech tail is attached)
         draw.rounded_rectangle(
-            (x, y, x + p.bubble_width, y + p.bubble_height),
-            radius=self.BUBBLE_RADIUS,
+            (x, y, x2, y2),
+            radius=r,
             fill=palette.bubble_bg,
-            outline=palette.bubble_border,
-            width=2,
+            corners=(True, True, True, not p.has_tail),
         )
+        if p.has_tail:
+            # Smooth bottom-left Telegram speech tail pointing toward the avatar
+            tail = [
+                (x, y2 - 22),
+                (x - 12, y2),
+                (x + 12, y2),
+            ]
+            draw.polygon(tail, fill=palette.bubble_bg)
 
         cx = x + self.BUBBLE_PAD_X
         cy = y + self.BUBBLE_PAD_Y
 
         name_font = self.fonts.get_font(font_name, self.NAME_SIZE, bold=True)
-        user_font = self.fonts.get_font(font_name, self.META_SIZE)
         meta_font = self.fonts.get_font(font_name, self.META_SIZE)
         reply_name_font = self.fonts.get_font(font_name, self.REPLY_SIZE, bold=True)
         reply_font = self.fonts.get_font(font_name, self.REPLY_SIZE)
 
         if p.show_header:
             name_col = sender_color(palette, p.item.sender_id)
-            end_x = self._draw_text_with_emojis(
+            self._draw_text_with_emojis(
                 canvas, draw, cx, cy, p.item.sender_name, name_col, name_font, self.NAME_SIZE
             )
-            if p.item.sender_username:
-                draw.text(
-                    (end_x + 12, cy + 5),
-                    f"@{p.item.sender_username}",
-                    fill=palette.text_secondary,
-                    font=user_font,
-                )
-            cy += self.NAME_SIZE + 12
+            cy += self.NAME_SIZE + 8
 
         if p.reply_name is not None:
-            r_h = 12 + self.REPLY_SIZE + len(p.reply_lines) * int(self.REPLY_SIZE * 1.25) + 6
+            r_h = 10 + self.REPLY_SIZE + len(p.reply_lines) * int(self.REPLY_SIZE * 1.22) + 8
             draw.rounded_rectangle(
                 (cx, cy, cx + p.content_width, cy + r_h),
-                radius=14,
+                radius=12,
                 fill=palette.reply_bg,
             )
-            # Left accent bar
+            # Flush Telegram-style vertical accent bar on the left edge
             draw.rounded_rectangle(
-                (cx + 2, cy + 6, cx + 8, cy + r_h - 6),
+                (cx, cy + 2, cx + 6, cy + r_h - 2),
                 radius=3,
                 fill=palette.reply_accent,
             )
             self._draw_text_with_emojis(
-                canvas, draw, cx + 18, cy + 6, p.reply_name, palette.reply_accent, reply_name_font, self.REPLY_SIZE
+                canvas, draw, cx + 16, cy + 6, p.reply_name, palette.reply_accent, reply_name_font, self.REPLY_SIZE
             )
             ry = cy + 6 + self.REPLY_SIZE + 4
             for rline in p.reply_lines:
                 self._draw_text_with_emojis(
-                    canvas, draw, cx + 18, ry, rline, palette.text_secondary, reply_font, self.REPLY_SIZE
+                    canvas, draw, cx + 16, ry, rline, palette.text_primary, reply_font, self.REPLY_SIZE
                 )
-                ry += int(self.REPLY_SIZE * 1.25)
-            cy += r_h + 12
+                ry += int(self.REPLY_SIZE * 1.22)
+            cy += r_h + 10
 
         if p.item.media is not None and p.media_height > 0:
             self._draw_media(canvas, draw, p.item.media, cx, cy, p.content_width, p.media_height, palette, font_name)
@@ -447,7 +466,10 @@ class PillowQuoteRenderer:
         if p.item.timestamp_label:
             tw = measure_text(meta_font, p.item.timestamp_label)
             tx = x + p.bubble_width - self.BUBBLE_PAD_X - tw
-            ty = y + p.bubble_height - self.BUBBLE_PAD_Y - self.META_SIZE - 2
+            if p.inline_timestamp and p.lines:
+                ty = y + p.bubble_height - self.BUBBLE_PAD_Y - self.META_SIZE - 4
+            else:
+                ty = y + p.bubble_height - self.BUBBLE_PAD_Y - self.META_SIZE
             draw.text((tx, ty), p.item.timestamp_label, fill=palette.text_secondary, font=meta_font)
 
     def _draw_text_with_emojis(
