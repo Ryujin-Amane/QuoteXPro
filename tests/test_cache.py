@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.cache.extractor import ChatSnapshot, MessageSnapshot, SenderSnapshot
 from app.cache.message_store import (
     get_chat_stats,
+    get_connected_reply_pair,
     get_message,
     get_reply_chain,
     get_window_messages,
@@ -76,6 +77,15 @@ async def test_writer_queue_reply_chain_and_window(session_factory) -> None:
     async with session_factory() as session:
         chain = await get_reply_chain(session, 100, 2, depth=1)
         assert [m.message_id for m in chain] == [1, 2]
+
+        # Connected reply pair works both from child (2 -> (1, 2)) and parent (1 -> (1, 2))
+        parent_a, child_a = await get_connected_reply_pair(session, 100, 2)
+        assert parent_a is not None and child_a is not None
+        assert (parent_a.message_id, child_a.message_id) == (1, 2)
+
+        parent_b, child_b = await get_connected_reply_pair(session, 100, 1)
+        assert parent_b is not None and child_b is not None
+        assert (parent_b.message_id, child_b.message_id) == (1, 2)
 
         # Window should skip is_command=True (msg 3)
         window = await get_window_messages(session, 100, 4, count=5)

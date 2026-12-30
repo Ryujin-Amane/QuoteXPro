@@ -18,6 +18,7 @@ from app.bot.middlewares.cache_observer import CacheObserverMiddleware
 from app.cache.extractor import extract_message_snapshots
 from app.cache.message_store import (
     get_chat_stats,
+    get_connected_reply_pair,
     get_global_cached_count,
     get_message,
     get_reply_chain,
@@ -270,13 +271,15 @@ def build_quote_router(
         await writer_queue.flush_now()
 
         try:
-            target_msgs, anchor_id, err_msg = await _resolve_target_messages(message, parsed)
+            target_msgs, anchor_id, explicit_reply_parent, err_msg = await _resolve_target_messages(message, parsed)
             if err_msg:
                 await message.reply(err_msg)
                 return
 
             # Filter out opted-out senders
-            if any(m.sender and m.sender.opted_out for m in target_msgs):
+            if any(m.sender and m.sender.opted_out for m in target_msgs) or (
+                explicit_reply_parent and explicit_reply_parent.sender and explicit_reply_parent.sender.opted_out
+            ):
                 await message.reply("One of the authors has opted out of being quoted (<code>/q optout</code>).", parse_mode="HTML")
                 return
 
@@ -304,6 +307,8 @@ def build_quote_router(
                     font_name=chat_cfg.font,
                     media_enabled=chat_cfg.media_enabled,
                     kind=kind,
+                    include_reply_preview=(parsed.action == "reply_chain"),
+                    explicit_reply_parent=explicit_reply_parent,
                 )
 
             async with session_factory() as session:
@@ -318,55 +323,65 @@ def build_quote_router(
     async def _resolve_target_messages(
         self_msg: types.Message,
         parsed: ParsedQuoteCommand,
-    ) -> tuple[list[Message], int, str | None]:
+    ) -> tuple[list[Message], int, Message | None, str | None]:
         chat_id = self_msg.chat.id
         reply = self_msg.reply_to_message
 
         if parsed.action == "single":
             if reply is None:
-                return [], 0, "Reply to a message with <code>/q</code> to quote it."
+                return [], 0, None, "Reply to a message with <code>/q</code> to quote it."
             async with session_factory() as session:
                 msg = await get_message(session, chat_id, reply.message_id)
             if msg is None:
-                return [], 0, "I don't have that message cached — I can only quote messages sent while I was watching."
-            return [msg], reply.message_id, None
+                return [], 0, None, "I don't have that message cached — I can only quote messages sent while I was watching."
+            return [msg], reply.message_id, None, None
 
         if parsed.action == "reply_chain":
             if reply is None:
-                return [], 0, "Reply to a message with <code>/q r</code> to quote it and its reply."
+                return [], 0, None, "Reply to a message with <code>/q r</code> to quote it and its reply."
             async with session_factory() as session:
                 if settings.reply_mode == "command":
                     target = await get_message(session, chat_id, reply.message_id)
                     cmd_row = await get_message(session, chat_id, self_msg.message_id)
-                    chain = [m for m in (target, cmd_row) if m is not None]
-                else:
-                    chain = await get_reply_chain(session, chat_id, reply.message_id, depth=parsed.count)
+                    if target is None:
+                        return [], 0, None, "I don't have that message cached — I can only quote messages sent while I was watching."
+                    if cmd_row is not None:
+                        return [cmd_row], reply.message_id, target, None
+                    return [target], reply.message_id, None, None
+
+                if parsed.count == 1:
+                    parent, child = await get_connected_reply_pair(session, chat_id, reply.message_id)
+                    if child is None:
+                        return [], 0, None, "I don't have that message cached — I can only quote messages sent while I was watching."
+                    return [child], child.message_id, parent, None
+
+                chain = await get_reply_chain(session, chat_id, reply.message_id, depth=parsed.count)
             if not chain:
-                return [], 0, "I don't have that message cached — I can only quote messages sent while I was watching."
-            return chain, reply.message_id, None
+                return [], 0, None, "I don't have that message cached — I can only quote messages sent while I was watching."
+            return chain, reply.message_id, None, None
 
         if parsed.action == "window":
             anchor = reply.message_id if reply is not None else None
             async with session_factory() as session:
                 msgs = await get_window_messages(session, chat_id, anchor, parsed.count)
             if not msgs:
-                return [], 0, "No cached messages found for that window yet."
-            return msgs, msgs[-1].message_id, None
+                return [], 0, None, "No cached messages found for that window yet."
+            return msgs, msgs[-1].message_id, None, None
 
         if parsed.action == "link":
             if not parsed.arg:
-                return [], 0, "Usage: <code>/q link https://t.me/c/.../123</code>"
+                return [], 0, None, "Usage: <code>/q link https://t.me/c/.../123</code>"
             link_chat_id, link_msg_id = parse_tme_link(parsed.arg)
             if link_msg_id is None:
-                return [], 0, "That doesn't look like a valid <code>t.me/...</code> message link."
+                return [], 0, None, "That doesn't look like a valid <code>t.me/...</code> message link."
             lookup_chat = link_chat_id if link_chat_id is not None else chat_id
             async with session_factory() as session:
                 msg = await get_message(session, lookup_chat, link_msg_id)
             if msg is None:
-                return [], 0, "That linked message isn't in my cache (or it was deleted / expired)."
-            return [msg], link_msg_id, None
+                return [], 0, None, "That linked message isn't in my cache (or it was deleted / expired)."
+            return [msg], link_msg_id, None, None
 
-        return [], 0, "Unknown quote command."
+        return [], 0, None, "Unknown quote command."
 
     async def _render_and_send(
         *,
@@ -377,6 +392,8 @@ def build_quote_router(
         font_name: str,
         media_enabled: bool,
         kind: Literal["sticker", "photo"],
+        include_reply_preview: bool = False,
+        explicit_reply_parent: Message | None = None,
     ) -> None:
         hash_payload = {
             "msgs": [
@@ -390,6 +407,8 @@ def build_quote_router(
                 }
                 for m in target_msgs
             ],
+            "reply_parent_id": explicit_reply_parent.message_id if explicit_reply_parent else None,
+            "include_reply": include_reply_preview,
             "theme": theme,
             "font": font_name,
             "media": media_enabled,
@@ -414,6 +433,8 @@ def build_quote_router(
                 aiohttp_session=aiohttp_session,
                 media_enabled=media_enabled,
                 max_quote_chars=settings.max_quote_chars,
+                include_reply_preview=include_reply_preview,
+                explicit_reply_parent=explicit_reply_parent,
             )
             async with render_sem:
                 rendered = await asyncio.to_thread(render_spec_sync, renderer, spec)

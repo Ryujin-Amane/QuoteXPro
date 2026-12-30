@@ -66,6 +66,45 @@ async def get_reply_chain(
     return chain
 
 
+async def get_connected_reply_pair(
+    session: AsyncSession,
+    chat_id: int,
+    target_message_id: int,
+) -> tuple[Message | None, Message | None]:
+    """
+    Resolve a connected (parent_message, reply_message) pair from the cached reply graph.
+    - If `target` is a reply to a cached parent, returns (parent, target).
+    - Otherwise, if a cached non-command message replied to `target`, returns (target, child).
+    - Otherwise returns (None, target) (or (None, None) if `target` itself isn't cached).
+    """
+    target = await get_message(session, chat_id, target_message_id)
+    if target is None:
+        return None, None
+
+    if target.reply_to_message_id is not None:
+        parent = await get_message(session, chat_id, target.reply_to_message_id)
+        if parent is not None:
+            return parent, target
+
+    child_stmt = (
+        select(Message)
+        .options(selectinload(Message.sender).selectinload(Sender.profile))
+        .where(
+            Message.chat_id == chat_id,
+            Message.reply_to_message_id == target_message_id,
+            Message.deleted_at.is_(None),
+            Message.is_command.is_(False),
+        )
+        .order_by(Message.date.asc(), Message.message_id.asc())
+        .limit(1)
+    )
+    child = (await session.execute(child_stmt)).scalar_one_or_none()
+    if child is not None:
+        return target, child
+
+    return None, target
+
+
 async def get_window_messages(
     session: AsyncSession,
     chat_id: int,

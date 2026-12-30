@@ -7,6 +7,7 @@ from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -245,6 +246,10 @@ class CacheWriterQueue:
                         "entities": m_stmt.excluded.entities,
                         "caption": m_stmt.excluded.caption,
                         "media": m_stmt.excluded.media,
+                        "reply_to_message_id": func.coalesce(
+                            Message.reply_to_message_id,
+                            m_stmt.excluded.reply_to_message_id,
+                        ),
                         "edited_at": m_stmt.excluded.edited_at,
                         "seen_via_reply": m_stmt.excluded.seen_via_reply,
                     },

@@ -74,6 +74,8 @@ async def build_quote_spec_from_messages(
     aiohttp_session: aiohttp.ClientSession | None = None,
     media_enabled: bool = True,
     max_quote_chars: int = 3000,
+    include_reply_preview: bool = False,
+    explicit_reply_parent: Message | None = None,
 ) -> QuoteSpec:
     """Convert cached Message ORM objects into a QuoteSpec ready for rendering."""
     items: list[QuoteItem] = []
@@ -137,16 +139,18 @@ async def build_quote_spec_from_messages(
         if not raw_text and media_preview is None:
             raw_text = "[Unsupported message]"
 
-        # If this message replies to a message not already shown as the preceding bubble,
-        # attach an inline reply preview box when that parent is cached.
+        # Nested reply box inside the bubble (used for /q r)
         reply_preview: ReplyPreview | None = None
-        if (
-            msg.reply_to_message_id is not None
-            and msg.reply_to_message_id not in msg_ids_in_card
-            and session_factory is not None
-        ):
-            async with session_factory() as session:
-                parent = await get_message(session, msg.chat_id, msg.reply_to_message_id)
+        if include_reply_preview:
+            parent: Message | None = explicit_reply_parent
+            if (
+                parent is None
+                and msg.reply_to_message_id is not None
+                and msg.reply_to_message_id not in msg_ids_in_card
+                and session_factory is not None
+            ):
+                async with session_factory() as session:
+                    parent = await get_message(session, msg.chat_id, msg.reply_to_message_id)
             if parent is not None:
                 p_name = (
                     parent.sender.display_name
