@@ -174,6 +174,14 @@ def build_quote_router(
         except Exception:
             await message.reply("I don't have permission to delete that message.")
 
+    @router.message(Command("font"))
+    async def cmd_font_top(message: types.Message, command: CommandObject) -> None:
+        await _handle_font(message, (command.args or "").strip() or None)
+
+    @router.message(Command("theme"))
+    async def cmd_theme_top(message: types.Message, command: CommandObject) -> None:
+        await _handle_theme(message, (command.args or "").strip() or None)
+
     @router.message(Command("q"))
     async def cmd_q(message: types.Message, command: CommandObject) -> None:
         parsed = parse_quote_args(command.args)

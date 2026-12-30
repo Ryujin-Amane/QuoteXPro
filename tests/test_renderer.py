@@ -95,3 +95,27 @@ def test_render_font_catalog_and_photo_mode() -> None:
     )
     assert photo.format == "PNG"
     assert len(photo.data) > 500
+
+
+def test_render_stylized_unicode_sender_names() -> None:
+    renderer = PillowQuoteRenderer(Path("assets/fonts"))
+    for name in ("🪽 𝙺𝚊τє 🍷", "𓅓 𝖄𝖀𝕿𝕬"):
+        out = renderer.render(
+            QuoteSpec(
+                items=[
+                    QuoteItem(
+                        sender_id=42,
+                        sender_name=name,
+                        sender_username="user",
+                        text="/q",
+                        timestamp_label="10:36",
+                    )
+                ],
+                theme="dark",
+                font_name="Roboto",
+                output_kind="sticker",
+            )
+        )
+        assert out.format == "WEBP"
+        assert max(out.width, out.height) == STICKER_MAX_SIDE
+        assert len(out.data) > 1000

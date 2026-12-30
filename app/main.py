@@ -30,7 +30,9 @@ logger = logging.getLogger(__name__)
 
 async def _register_bot_commands(bot: Bot) -> None:
     commands = [
-        BotCommand(command="q", description="Quote a replied message (/q r, /q 5, /q font, /q theme)"),
+        BotCommand(command="q", description="Quote a message (/q, /q r, /q 5)"),
+        BotCommand(command="font", description="Preview all fonts or switch quote font"),
+        BotCommand(command="theme", description="List or switch quote theme"),
         BotCommand(command="quant", description="Delete a quote sticker sent by QuoteXPro"),
         BotCommand(command="help", description="Show QuoteXPro commands and usage"),
     ]

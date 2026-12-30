@@ -85,8 +85,7 @@ class PillowQuoteRenderer:
         max_bubble_w = max(p.bubble_width for p in prepared)
         canvas_w = col_x + max_bubble_w + self.CANVAS_PAD
         total_bubbles_h = sum(p.bubble_height for p in prepared) + self.BUBBLE_GAP * (len(prepared) - 1)
-        footer_h = 26 if spec.brand_label else 0
-        canvas_h = self.CANVAS_PAD + total_bubbles_h + footer_h + self.CANVAS_PAD
+        canvas_h = self.CANVAS_PAD + total_bubbles_h + self.CANVAS_PAD
 
         bg = (0, 0, 0, 0) if spec.output_kind == "sticker" else palette.photo_canvas_bg
         canvas = Image.new("RGBA", (canvas_w, canvas_h), bg)
@@ -114,20 +113,6 @@ class PillowQuoteRenderer:
 
             self._draw_bubble(canvas, draw, p, col_x, cur_y, palette, canonical_font)
             cur_y += p.bubble_height + self.BUBBLE_GAP
-
-        if spec.brand_label:
-            brand_font = self.fonts.get_font(canonical_font, 18)
-            brand_text = f"{spec.brand_label} · {canonical_font}"
-            bw = measure_text(brand_font, brand_text)
-            bx = col_x + max_bubble_w - bw - 8
-            by = canvas_h - self.CANVAS_PAD - 18
-            brand_color = (
-                palette.text_secondary[0],
-                palette.text_secondary[1],
-                palette.text_secondary[2],
-                165,
-            )
-            draw.text((bx, by), brand_text, fill=brand_color, font=brand_font)
 
         return self._encode_output(canvas, spec.output_kind)
 
@@ -219,10 +204,9 @@ class PillowQuoteRenderer:
 
         header_w = 0.0
         if show_header:
-            name_label = item.sender_name
+            header_w = self._measure_rich_text(item.sender_name, name_font, self.NAME_SIZE)
             if item.sender_username:
-                name_label = f"{item.sender_name}  @{item.sender_username}"
-            header_w = measure_text(name_font, name_label)
+                header_w += 12 + measure_text(meta_font, f"@{item.sender_username}")
 
         reply_name: str | None = None
         reply_lines: list[str] = []
@@ -494,6 +478,21 @@ class PillowQuoteRenderer:
                     draw.text((cursor_x, y), chunk, fill=color, font=emoji_font)
                 cursor_x += px_size * 1.06
         return cursor_x
+
+    def _measure_rich_text(
+        self,
+        text: str,
+        font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+        px_size: int,
+    ) -> float:
+        total = 0.0
+        for chunk, is_em in split_text_and_emojis(text):
+            if not is_em:
+                for sub_text, sub_font in self.fonts.split_by_font_coverage(chunk, font, px_size):
+                    total += measure_text(sub_font, sub_text)
+            else:
+                total += px_size * 1.06
+        return total
 
     def _draw_media(
         self,
