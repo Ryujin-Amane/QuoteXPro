@@ -43,6 +43,7 @@ from app.services.settings_service import (
     update_chat_font,
     update_chat_output_mode,
     update_chat_theme,
+    update_processing_sticker,
 )
 from app.utils.hashing import stable_hash
 from app.utils.logging import new_correlation_id
@@ -87,7 +88,20 @@ def parse_quote_args(raw_args: str | None) -> ParsedQuoteCommand:
     first = tokens[0].lower()
     rest = " ".join(tokens[1:]).strip() or None
 
-    if first in {"font", "theme", "mode", "on", "off", "stats", "purge", "optout", "diag", "link", "help"}:
+    if first in {
+        "font",
+        "theme",
+        "mode",
+        "on",
+        "off",
+        "stats",
+        "purge",
+        "optout",
+        "diag",
+        "link",
+        "setsticker",
+        "help",
+    }:
         return ParsedQuoteCommand(action=first, arg=rest)
     if _TME_PRIVATE_RE.search(tokens[0]) or _TME_PUBLIC_RE.search(tokens[0]):
         return ParsedQuoteCommand(action="link", arg=tokens[0])
@@ -222,6 +236,10 @@ def build_quote_router(
     async def cmd_theme_top(message: types.Message, command: CommandObject) -> None:
         await _handle_theme(message, (command.args or "").strip() or None)
 
+    @router.message(Command("setsticker"))
+    async def cmd_setsticker_top(message: types.Message, command: CommandObject) -> None:
+        await _handle_setsticker(message, (command.args or "").strip() or None)
+
     @router.message(Command("q"))
     async def cmd_q(message: types.Message, command: CommandObject) -> None:
         parsed = parse_quote_args(command.args)
@@ -293,6 +311,9 @@ def build_quote_router(
         if parsed.action == "diag":
             await _handle_diag(message)
             return
+        if parsed.action == "setsticker":
+            await _handle_setsticker(message, parsed.arg)
+            return
 
         # Quote rendering path
         async with session_factory() as session:
@@ -313,10 +334,18 @@ def build_quote_router(
             await message.reply("Slow down a moment 🙂")
             return
 
-        # Send a quick 📸 indicator while rendering, then remove it once sent
+        # Send custom processing sticker (or 📸 fallback) while rendering, then delete it once sent
         status_msg: types.Message | None = None
-        with contextlib.suppress(Exception):
-            status_msg = await message.reply("📸")
+        if chat_cfg.processing_sticker_file_id:
+            with contextlib.suppress(Exception):
+                status_msg = await bot.send_sticker(
+                    chat_id=chat_id,
+                    sticker=chat_cfg.processing_sticker_file_id,
+                    reply_to_message_id=message.message_id,
+                )
+        if status_msg is None:
+            with contextlib.suppress(Exception):
+                status_msg = await message.reply("📸")
 
         # Flush pending writes so any message just sent (including reply_to_message) is queryable
         if message.reply_to_message is not None:
@@ -660,5 +689,44 @@ def build_quote_router(
             f"• Group privacy check: {privacy_hint}",
             parse_mode="HTML",
         )
+
+    async def _handle_setsticker(message: types.Message, arg: str | None) -> None:
+        if not await _is_admin(message):
+            await message.reply("Only group admins can set the processing sticker.")
+            return
+
+        chat_id = message.chat.id
+        async with session_factory() as session:
+            _, chat_cfg = await ensure_chat_and_settings(
+                session,
+                chat_id,
+                chat_type=str(message.chat.type),
+                title=message.chat.title or message.chat.full_name,
+                settings=settings,
+            )
+            await session.commit()
+
+        if arg and arg.strip().lower() in {"reset", "clear", "off", "default"}:
+            async with session_factory() as session:
+                await update_processing_sticker(session, chat_id, None)
+                await session.commit()
+            await message.reply("Processing indicator reset to default (📸).")
+            return
+
+        reply = message.reply_to_message
+        if reply is None or reply.sticker is None:
+            current = "custom sticker" if chat_cfg.processing_sticker_file_id else "default 📸"
+            await message.reply(
+                f"Current processing indicator: <b>{current}</b>\n\n"
+                "Reply to any sticker with <code>/setsticker</code> to use it while quotes are being made, "
+                "or run <code>/setsticker reset</code> to switch back to 📸.",
+                parse_mode="HTML",
+            )
+            return
+
+        async with session_factory() as session:
+            await update_processing_sticker(session, chat_id, reply.sticker.file_id)
+            await session.commit()
+        await message.reply("✅ Processing sticker updated! I'll show that sticker while making quotes.")
 
     return router

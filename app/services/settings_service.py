@@ -86,3 +86,15 @@ async def increment_quote_count(session: AsyncSession, chat_id: int) -> None:
         .where(ChatSettings.chat_id == chat_id)
         .values(quote_count=ChatSettings.quote_count + 1)
     )
+
+
+async def update_processing_sticker(
+    session: AsyncSession,
+    chat_id: int,
+    file_id: str | None,
+) -> None:
+    await session.execute(
+        update(ChatSettings)
+        .where(ChatSettings.chat_id == chat_id)
+        .values(processing_sticker_file_id=file_id)
+    )

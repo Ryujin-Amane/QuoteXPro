@@ -58,6 +58,7 @@ class ChatSettings(Base):
     reply_chain_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     media_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     quote_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    processing_sticker_file_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     chat: Mapped[Chat] = relationship(back_populates="settings")
 

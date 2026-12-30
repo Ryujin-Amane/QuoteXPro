@@ -33,6 +33,7 @@ async def _register_bot_commands(bot: Bot) -> None:
         BotCommand(command="q", description="Quote a message (/q, /q r, /q 5)"),
         BotCommand(command="font", description="Preview all fonts or switch quote font"),
         BotCommand(command="theme", description="List or switch quote theme"),
+        BotCommand(command="setsticker", description="Reply to a sticker to set it as the processing indicator"),
         BotCommand(command="quant", description="Delete a quote sticker sent by QuoteXPro"),
         BotCommand(command="help", description="Show QuoteXPro commands and usage"),
     ]
