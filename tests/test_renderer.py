@@ -99,7 +99,12 @@ def test_render_font_catalog_and_photo_mode() -> None:
 
 def test_render_stylized_unicode_sender_names() -> None:
     renderer = PillowQuoteRenderer(Path("assets/fonts"))
-    for name in ("🪽 𝙺𝚊τє 🍷", "𓅓 𝖄𝖀𝕿𝕬"):
+    for name in ("🪽 𝙺𝚊τє 🍷", "𓅓 𝖄𝖀𝕿𝕬", "ᴋᴀᴛᴇ", "ᏦᎪᎢᎬ"):
+        chunks = renderer.fonts.split_by_font_coverage(
+            name, renderer.fonts.get_font("Roboto", 28, bold=True), 28
+        )
+        rendered_text = "".join(t for t, _ in chunks)
+        assert len(rendered_text.strip()) > 0
         out = renderer.render(
             QuoteSpec(
                 items=[
@@ -111,7 +116,7 @@ def test_render_stylized_unicode_sender_names() -> None:
                         timestamp_label="10:36",
                     )
                 ],
-                theme="dark",
+                theme="telegram",
                 font_name="Roboto",
                 output_kind="sticker",
             )

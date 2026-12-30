@@ -34,6 +34,23 @@ _STYLE_HINTS: dict[str, str] = {
 }
 
 
+_STYLIZED_CHAR_MAP: dict[str, str] = {
+    # Small caps & phonetic extensions commonly used in Telegram names
+    "ᴀ": "A", "ʙ": "B", "ᴄ": "C", "ᴅ": "D", "ᴇ": "E", "ꜰ": "F", "ɢ": "G",
+    "ʜ": "H", "ɪ": "I", "ᴊ": "J", "ᴋ": "K", "ʟ": "L", "ᴍ": "M", "ɴ": "N",
+    "ᴏ": "O", "ᴘ": "P", "ǫ": "Q", "ʀ": "R", "ꜱ": "S", "ᴛ": "T", "ᴜ": "U",
+    "ᴠ": "V", "ᴡ": "W", "x": "X", "ʏ": "Y", "ᴢ": "Z",
+    "ᴁ": "AE", "ᴃ": "B", "ᴆ": "D", "ᴈ": "e", "ᴉ": "i", "ᴌ": "L", "ᴎ": "N",
+    "ᴐ": "O", "ᴑ": "o", "ᴔ": "oe", "ᴙ": "R", "ᴚ": "R", "ᴟ": "m", "ᴦ": "G",
+    "ᴧ": "L", "ᴨ": "P", "ᴩ": "R", "ᴪ": "Y", "ᴫ": "L",
+    # Common Cherokee / Canadian / lookalike letters used in aesthetic names
+    "Ꭺ": "A", "Ꮐ": "G", "Ꮋ": "H", "Ꭻ": "J", "Ꮶ": "K", "Ꮮ": "L", "Ꮇ": "M",
+    "Ν": "N", "Ꮎ": "O", "Ꮲ": "P", "Ꭱ": "R", "Ꮥ": "S", "Ꭲ": "T", "Ꮩ": "V",
+    "Ꮤ": "W", "Ᏺ": "Y", "Ꮓ": "Z", "ꮑ": "n", "ꭰ": "a", "ꮋ": "h", "ꭲ": "t",
+    "ꮃ": "w", "ꭶ": "f", "ꭺ": "a", "ꮐ": "m", "ꮜ": "u", "ꮞ": "v",
+}
+
+
 class FontRegistry:
     """
     Scans assets/fonts/ for .ttf/.otf files so dropping a new font into
@@ -246,8 +263,9 @@ class FontRegistry:
                         chosen = fb_font
                         break
                 if chosen is None:
-                    # Try NFKC normalization (converts mathematical bold/mono/fraktur letters to ASCII)
-                    norm = unicodedata.normalize("NFKC", ch)
+                    # Try explicit stylized-letter map, then NFKC normalization
+                    mapped = _STYLIZED_CHAR_MAP.get(ch)
+                    norm = mapped if mapped is not None else unicodedata.normalize("NFKC", ch)
                     if norm and norm != ch:
                         for nch in norm:
                             ncp = ord(nch)
@@ -263,6 +281,15 @@ class FontRegistry:
                                         chunks.append(("".join(buf), cur_font))
                                     buf = [nch]
                                     cur_font = n_chosen
+                    elif cp < 0x2000:
+                        # Never drop basic/Latin/Greek/Cyrillic characters
+                        if cur_font is primary_font:
+                            buf.append(ch)
+                        else:
+                            if buf:
+                                chunks.append(("".join(buf), cur_font))
+                            buf = [ch]
+                            cur_font = primary_font
                     continue
 
             if chosen is cur_font:

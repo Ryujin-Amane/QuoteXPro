@@ -100,7 +100,7 @@ class PillowQuoteRenderer:
         total_bubbles_h = sum(p.bubble_height for p in prepared) + self.BUBBLE_GAP * (len(prepared) - 1)
         # Reserve bottom-right clearance in sticker mode so Telegram's own timestamp pill
         # (e.g. "3:50 PM") never overlaps the last line of message text.
-        sticker_ts_clearance = 34 if spec.output_kind == "sticker" else 0
+        sticker_ts_clearance = 48 if spec.output_kind == "sticker" else 0
         canvas_h = self.CANVAS_PAD + total_bubbles_h + sticker_ts_clearance + self.CANVAS_PAD
 
         bg = (0, 0, 0, 0) if spec.output_kind == "sticker" else palette.photo_canvas_bg
