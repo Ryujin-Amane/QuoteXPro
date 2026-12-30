@@ -16,12 +16,17 @@ AVATAR_GRADIENTS: tuple[tuple[tuple[int, int, int], tuple[int, int, int]], ...] 
 
 
 def _initials(name: str) -> str:
-    parts = [p for p in name.strip().split() if p]
-    if not parts:
+    # Keep only alphanumeric characters so emojis/symbols don't become tofu boxes in avatar circles
+    cleaned_words: list[str] = []
+    for word in name.strip().split():
+        letters = "".join(ch for ch in word if ch.isalnum() and ord(ch) < 0x2000)
+        if letters:
+            cleaned_words.append(letters)
+    if not cleaned_words:
         return "?"
-    if len(parts) == 1:
-        return parts[0][0].upper()
-    return (parts[0][0] + parts[-1][0]).upper()
+    if len(cleaned_words) == 1:
+        return cleaned_words[0][0].upper()
+    return (cleaned_words[0][0] + cleaned_words[-1][0]).upper()
 
 
 def make_circular_avatar(

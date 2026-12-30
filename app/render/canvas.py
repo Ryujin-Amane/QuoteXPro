@@ -39,14 +39,14 @@ class PillowQuoteRenderer:
     """
 
     # All layout metrics are defined at 2x supersample resolution for crisp text & rounded corners.
-    CANVAS_PAD = 24
-    AVATAR_SIZE = 76
-    AVATAR_GAP = 16
-    BUBBLE_MAX_WIDTH = 780
-    BUBBLE_MIN_WIDTH = 260
-    BUBBLE_PAD_X = 28
+    CANVAS_PAD = 20
+    AVATAR_SIZE = 72
+    AVATAR_GAP = 14
+    BUBBLE_MAX_WIDTH = 620
+    BUBBLE_MIN_WIDTH = 220
+    BUBBLE_PAD_X = 26
     BUBBLE_PAD_Y = 20
-    BUBBLE_RADIUS = 30
+    BUBBLE_RADIUS = 28
     BUBBLE_GAP = 14
 
     NAME_SIZE = 28
@@ -285,7 +285,7 @@ class PillowQuoteRenderer:
         if lines:
             h += int(sum(line.height for line in lines))
         if item.timestamp_label:
-            h += 24
+            h += 32
         h += self.BUBBLE_PAD_Y
 
         return _PreparedItem(
@@ -348,13 +348,12 @@ class PillowQuoteRenderer:
 
         if p.show_header:
             name_col = sender_color(palette, p.item.sender_id)
-            self._draw_text_with_emojis(
+            end_x = self._draw_text_with_emojis(
                 canvas, draw, cx, cy, p.item.sender_name, name_col, name_font, self.NAME_SIZE
             )
             if p.item.sender_username:
-                nw = measure_text(name_font, p.item.sender_name, emoji_size=self.NAME_SIZE)
                 draw.text(
-                    (cx + nw + 12, cy + 5),
+                    (end_x + 12, cy + 5),
                     f"@{p.item.sender_username}",
                     fill=palette.text_secondary,
                     font=user_font,
@@ -464,7 +463,7 @@ class PillowQuoteRenderer:
         if p.item.timestamp_label:
             tw = measure_text(meta_font, p.item.timestamp_label)
             tx = x + p.bubble_width - self.BUBBLE_PAD_X - tw
-            ty = y + p.bubble_height - self.BUBBLE_PAD_Y - self.META_SIZE + 2
+            ty = y + p.bubble_height - self.BUBBLE_PAD_Y - self.META_SIZE - 2
             draw.text((tx, ty), p.item.timestamp_label, fill=palette.text_secondary, font=meta_font)
 
     def _draw_text_with_emojis(
@@ -477,13 +476,14 @@ class PillowQuoteRenderer:
         color: tuple[int, int, int, int],
         font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
         px_size: int,
-    ) -> None:
+    ) -> float:
         cursor_x = x
         emoji_font = self.fonts.get_emoji_fallback_font(px_size)
         for chunk, is_em in split_text_and_emojis(text):
             if not is_em:
-                draw.text((cursor_x, y), chunk, fill=color, font=font)
-                cursor_x += measure_text(font, chunk)
+                for sub_text, sub_font in self.fonts.split_by_font_coverage(chunk, font, px_size):
+                    draw.text((cursor_x, y), sub_text, fill=color, font=sub_font)
+                    cursor_x += measure_text(sub_font, sub_text)
             else:
                 em_img = self.emojis.get_cached(chunk)
                 em_box = int(round(px_size * 1.02))
@@ -493,6 +493,7 @@ class PillowQuoteRenderer:
                 else:
                     draw.text((cursor_x, y), chunk, fill=color, font=emoji_font)
                 cursor_x += px_size * 1.06
+        return cursor_x
 
     def _draw_media(
         self,

@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from fontTools.ttLib import TTFont
 from PIL import ImageFont, features
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class FontRegistry:
         self._families: dict[str, FontFamilySpec] = {}
         self._alias_map: dict[str, str] = {}
         self._cache: dict[tuple[str, int, bool, bool], ImageFont.FreeTypeFont] = {}
+        self._cmaps: dict[Path, set[int]] = {}
         self.reload()
 
     def reload(self) -> None:
@@ -175,14 +177,88 @@ class FontRegistry:
         return self._cache[key]
 
     def get_unicode_fallback_font(self, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-        path = self._fonts_dir / "NotoSans-Fallback.ttf"
-        key = ("__unicode_fallback__", size, False, False)
+        return self._get_fallback_by_filename("NotoSans-Fallback.ttf", size)
+
+    def _get_fallback_by_filename(
+        self, filename: str, size: int
+    ) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+        path = self._fonts_dir / filename
+        key = (f"__fb_{filename}__", size, False, False)
         if key not in self._cache:
             if path.is_file():
                 self._cache[key] = ImageFont.truetype(str(path), size=size, layout_engine=LAYOUT_ENGINE)
             else:
                 return self.get_font(self._default_font, size)
         return self._cache[key]
+
+    def _get_cmap(self, path: Path) -> set[int]:
+        if path not in self._cmaps:
+            try:
+                with TTFont(str(path), lazy=True) as tt:
+                    cmap = tt.getBestCmap() or {}
+                    self._cmaps[path] = set(cmap.keys())
+            except Exception:
+                self._cmaps[path] = set()
+        return self._cmaps[path]
+
+    def split_by_font_coverage(
+        self,
+        text: str,
+        primary_font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+        size: int,
+    ) -> list[tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont]]:
+        """
+        Split `text` into contiguous (substring, font) pairs so fancy Unicode
+        names (e.g. mathematical bold/monospace, Greek, Cyrillic, symbols)
+        use a fallback font that actually contains the glyph instead of drawing tofu boxes.
+        """
+        if not text:
+            return []
+
+        primary_path = Path(getattr(primary_font, "path", "")) if hasattr(primary_font, "path") else None
+        primary_cmap = self._get_cmap(primary_path) if primary_path and primary_path.is_file() else None
+
+        fallback_names = (
+            "NotoSans-Fallback.ttf",
+            "NotoSansMath-Fallback.ttf",
+            "NotoSansSymbols2-Fallback.ttf",
+        )
+        fallbacks: list[tuple[set[int], ImageFont.FreeTypeFont | ImageFont.ImageFont]] = []
+        for fname in fallback_names:
+            fpath = self._fonts_dir / fname
+            if fpath.is_file():
+                fallbacks.append((self._get_cmap(fpath), self._get_fallback_by_filename(fname, size)))
+
+        chunks: list[tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont]] = []
+        buf: list[str] = []
+        cur_font: ImageFont.FreeTypeFont | ImageFont.ImageFont = primary_font
+
+        for ch in text:
+            cp = ord(ch)
+            # Whitespace/control chars stay with the current font
+            if cp < 32 or ch.isspace() or primary_cmap is None or cp in primary_cmap:
+                chosen = primary_font
+            else:
+                chosen = None
+                for cmap, fb_font in fallbacks:
+                    if cp in cmap:
+                        chosen = fb_font
+                        break
+                if chosen is None:
+                    # Drop unrenderable non-ASCII glyph rather than rendering a tofu box
+                    continue
+
+            if chosen is cur_font:
+                buf.append(ch)
+            else:
+                if buf:
+                    chunks.append(("".join(buf), cur_font))
+                buf = [ch]
+                cur_font = chosen
+
+        if buf:
+            chunks.append(("".join(buf), cur_font))
+        return chunks
 
     @staticmethod
     def _try_apply_variation(font: ImageFont.FreeTypeFont, candidates: tuple[str, ...]) -> None:
