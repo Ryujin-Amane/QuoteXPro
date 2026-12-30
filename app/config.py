@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     db_pool_recycle_sec: int = Field(default=240, ge=30, le=1800)
 
     assets_dir: Path = Field(default=BASE_DIR / "assets")
+    developer_user_id: int = Field(default=8679906883)
     log_level: str = Field(default="INFO")
     version: str = Field(default="0.1.0")
 
