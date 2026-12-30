@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: quotexpro
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && python -m app.main
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: BOT_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: RENDER_EXTERNAL_URL
+        sync: false
+      - key: CHAT_CACHE_TTL_DAYS
+        value: "7"
+      - key: MAX_QUOTE_CHARS
+        value: "3000"
+      - key: RENDER_CONCURRENCY
+        value: "1"
+      - key: REPLY_MODE
+        value: parent
+      - key: DEFAULT_FONT
+        value: Roboto
+      - key: DEFAULT_THEME
+        value: dark
+      - key: RATE_LIMIT_PER_MIN
+        value: "10"
+      - key: USER_COOLDOWN_SEC
+        value: "5"
+      - key: SELF_PING_INTERVAL_SEC
+        value: "600"
+      - key: PRUNE_INTERVAL_SEC
+        value: "3600"
+      - key: LOG_LEVEL
+        value: INFO
