@@ -313,6 +313,11 @@ def build_quote_router(
             await message.reply("Slow down a moment 🙂")
             return
 
+        # Send a quick 📸 indicator while rendering, then remove it once sent
+        status_msg: types.Message | None = None
+        with contextlib.suppress(Exception):
+            status_msg = await message.reply("📸")
+
         # Flush pending writes so any message just sent (including reply_to_message) is queryable
         if message.reply_to_message is not None:
             await writer_queue.enqueue(extract_message_snapshots(message.reply_to_message, is_edited=False))
@@ -368,6 +373,10 @@ def build_quote_router(
             cid = new_correlation_id()
             logger.exception("Quote render failed (cid=%s): %s", cid, exc)
             await message.reply(f"Sorry, quote rendering failed (ref <code>{cid}</code>).", parse_mode="HTML")
+        finally:
+            if status_msg is not None:
+                with contextlib.suppress(Exception):
+                    await bot.delete_message(chat_id, status_msg.message_id)
 
     async def _resolve_target_messages(
         self_msg: types.Message,
