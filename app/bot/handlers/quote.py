@@ -31,7 +31,7 @@ from app.config import Settings
 from app.db.models import Message
 from app.db.session import ping_db
 from app.render.canvas import PillowQuoteRenderer
-from app.render.themes import THEMES
+from app.render.themes import THEMES, resolve_theme_or_color
 from app.services.files import TelegramFileClient
 from app.services.quote_service import build_quote_spec_from_messages, render_spec_sync
 from app.services.rate_limit import RateLimiter
@@ -58,6 +58,7 @@ class ParsedQuoteCommand:
     action: str
     arg: str | None = None
     count: int = 1
+    color: str | None = None
 
 
 def parse_tme_link(url: str) -> tuple[int | None, int | None]:
@@ -78,7 +79,7 @@ def parse_tme_link(url: str) -> tuple[int | None, int | None]:
 
 
 def parse_quote_args(raw_args: str | None) -> ParsedQuoteCommand:
-    """Parse `/q ...` arguments into a structured command."""
+    """Parse `/q ...` arguments into a structured command (including inline colors)."""
     tokens = (raw_args or "").strip().split()
     if not tokens:
         return ParsedQuoteCommand(action="single")
@@ -86,22 +87,49 @@ def parse_quote_args(raw_args: str | None) -> ParsedQuoteCommand:
     first = tokens[0].lower()
     rest = " ".join(tokens[1:]).strip() or None
 
-    if first == "r":
-        return ParsedQuoteCommand(action="reply_chain", count=1)
-    if first.startswith("r") and first[1:].isdigit():
-        depth = max(1, min(int(first[1:]), 5))
-        return ParsedQuoteCommand(action="reply_chain", count=depth)
-    if first == "n":
-        n = int(tokens[1]) if len(tokens) > 1 and tokens[1].isdigit() else 5
-        return ParsedQuoteCommand(action="window", count=max(1, min(n, 15)))
-    if first.isdigit():
-        return ParsedQuoteCommand(action="window", count=max(1, min(int(first), 15)))
     if first in {"font", "theme", "mode", "on", "off", "stats", "purge", "optout", "diag", "link", "help"}:
         return ParsedQuoteCommand(action=first, arg=rest)
     if _TME_PRIVATE_RE.search(tokens[0]) or _TME_PUBLIC_RE.search(tokens[0]):
         return ParsedQuoteCommand(action="link", arg=tokens[0])
 
-    return ParsedQuoteCommand(action="help")
+    # Extract optional action (r / rN / n / digit) + optional color (e.g. white, black, #ff0000, sky blue)
+    action = "single"
+    count = 1
+    color: str | None = None
+    remaining_for_color: list[str] = []
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i].lower()
+        if tok == "r" and action == "single":
+            action = "reply_chain"
+            count = 1
+        elif tok.startswith("r") and tok[1:].isdigit() and action == "single":
+            action = "reply_chain"
+            count = max(1, min(int(tok[1:]), 5))
+        elif tok == "n" and action == "single":
+            action = "window"
+            if i + 1 < len(tokens) and tokens[i + 1].isdigit():
+                count = max(1, min(int(tokens[i + 1]), 15))
+                i += 1
+            else:
+                count = 5
+        elif tok.isdigit() and action == "single":
+            action = "window"
+            count = max(1, min(int(tok), 15))
+        else:
+            remaining_for_color.append(tokens[i])
+        i += 1
+
+    if remaining_for_color:
+        joined = "".join(remaining_for_color)
+        resolved = resolve_theme_or_color(" ".join(remaining_for_color)) or resolve_theme_or_color(joined)
+        if resolved is not None:
+            color = resolved
+        elif action == "single":
+            return ParsedQuoteCommand(action="help")
+
+    return ParsedQuoteCommand(action=action, count=count, color=color)
 
 
 def build_quote_router(
@@ -154,13 +182,14 @@ def build_quote_router(
             "<b>QuoteXPro</b> — turn chat messages into quote stickers.\n\n"
             "<b>Quoting</b>\n"
             "• Reply with <code>/q</code> — quote a single message\n"
-            "• Reply with <code>/q r</code> — quote the message + its reply\n"
-            "• <code>/q 5</code> or <code>/q n 5</code> — quote the last N cached messages\n"
+            "• Reply with <code>/q white</code>, <code>/q black</code>, <code>/q red</code>, <code>/q #ff5500</code> — quote in any color\n"
+            "• Reply with <code>/q r</code> (or <code>/q r white</code>) — quote message + its reply\n"
+            "• <code>/q 5</code> or <code>/q 5 blue</code> — quote the last N cached messages\n"
             "• <code>/q link &lt;t.me url&gt;</code> — quote a cached message by link\n"
             "• Reply to my quote with <code>/quant</code> — delete it\n\n"
             "<b>Customization &amp; Admin</b>\n"
             "• <code>/font [name]</code> or <code>/q font [name]</code> — view/switch font\n"
-            "• <code>/theme [name]</code> or <code>/q theme [name]</code> — view/switch theme\n"
+            "• <code>/theme [name|color]</code> or <code>/q theme [name|color]</code> — set default theme or any color\n"
             "• <code>/q mode sticker|photo|both</code> — output format\n"
             "• <code>/q stats</code> · <code>/q diag</code> · <code>/q optout</code>\n"
             "• <code>/q on</code> / <code>/q off</code> / <code>/q purge</code> (admins)",
@@ -317,12 +346,13 @@ def build_quote_router(
                 else [("photo" if chat_cfg.output_mode == "photo" else "sticker")]
             )
 
+            effective_theme = parsed.color or chat_cfg.theme
             for kind in modes:
                 await _render_and_send(
                     message=message,
                     target_msgs=target_msgs,
                     anchor_id=anchor_id,
-                    theme=chat_cfg.theme,
+                    theme=effective_theme,
                     font_name=chat_cfg.font,
                     media_enabled=chat_cfg.media_enabled,
                     kind=kind,
@@ -543,15 +573,16 @@ def build_quote_router(
             await message.reply(
                 f"Current theme: <b>{chat_cfg.theme}</b>\n\n"
                 + "\n".join(lines)
-                + "\n\nSet with <code>/q theme &lt;name&gt;</code>",
+                + "\n\nPlus <b>any CSS color name or hex</b> (e.g. <code>white</code>, <code>black</code>, <code>red</code>, <code>crimson</code>, <code>mint</code>, <code>#1e90ff</code>).\n"
+                + "Set default: <code>/theme &lt;color&gt;</code> or one-off: <code>/q &lt;color&gt;</code>",
                 parse_mode="HTML",
             )
             return
 
-        key = arg.strip().lower()
-        if key not in THEMES:
+        resolved = resolve_theme_or_color(arg)
+        if resolved is None:
             await message.reply(
-                f"Unknown theme <code>{arg}</code>. Available: {', '.join(THEMES.keys())}",
+                f"Unknown color/theme <code>{arg}</code>. Try <code>white</code>, <code>black</code>, <code>red</code>, <code>skyblue</code>, <code>#ff5500</code>, or a theme: {', '.join(THEMES.keys())}",
                 parse_mode="HTML",
             )
             return
@@ -563,9 +594,9 @@ def build_quote_router(
                 title=message.chat.title or message.chat.full_name,
                 settings=settings,
             )
-            await update_chat_theme(session, message.chat.id, key)
+            await update_chat_theme(session, message.chat.id, resolved)
             await session.commit()
-        await message.reply(f"Quote theme set to <b>{key}</b>.", parse_mode="HTML")
+        await message.reply(f"Quote theme/color set to <b>{resolved}</b>.", parse_mode="HTML")
 
     async def _handle_mode(message: types.Message, arg: str | None) -> None:
         if not arg or arg.strip().lower() not in {"sticker", "photo", "both"}:

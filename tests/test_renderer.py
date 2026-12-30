@@ -124,3 +124,26 @@ def test_render_stylized_unicode_sender_names() -> None:
         assert out.format == "WEBP"
         assert max(out.width, out.height) == STICKER_MAX_SIDE
         assert len(out.data) > 1000
+
+
+def test_render_arbitrary_named_and_hex_colors() -> None:
+    renderer = PillowQuoteRenderer(Path("assets/fonts"))
+    for color in ("white", "black", "red", "crimson", "skyblue", "gold", "mint", "#7c3aed"):
+        out = renderer.render(
+            QuoteSpec(
+                items=[
+                    QuoteItem(
+                        sender_id=9,
+                        sender_name="ColorTest",
+                        text=f"Testing {color} quote",
+                        reply_preview=ReplyPreview(sender_name="Bob", text="Reply preview"),
+                    )
+                ],
+                theme=color,
+                font_name="Roboto",
+                output_kind="sticker",
+            )
+        )
+        assert out.format == "WEBP"
+        assert max(out.width, out.height) == STICKER_MAX_SIDE
+        assert len(out.data) <= STICKER_MAX_BYTES

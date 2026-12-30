@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from PIL import ImageColor
+
 
 @dataclass(frozen=True, slots=True)
 class ThemePalette:
@@ -156,10 +158,132 @@ THEMES: dict[str, ThemePalette] = {
 }
 
 
+EXTRA_NAMED_COLORS: dict[str, tuple[int, int, int]] = {
+    "rose": (244, 63, 94),
+    "mint": (167, 243, 208),
+    "amber": (245, 158, 11),
+    "peach": (255, 203, 164),
+    "charcoal": (38, 41, 48),
+    "cobalt": (0, 71, 171),
+    "berry": (142, 36, 98),
+    "sage": (156, 175, 136),
+    "sand": (236, 224, 200),
+    "cream": (255, 253, 240),
+    "coffee": (79, 53, 39),
+    "mocha": (111, 78, 55),
+    "wine": (114, 47, 55),
+    "ice": (219, 240, 254),
+    "blood": (138, 7, 7),
+    "neon": (57, 255, 20),
+    "blurple": (88, 101, 242),
+}
+
+
+def _mix(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    return (
+        int(round(c1[0] * (1 - t) + c2[0] * t)),
+        int(round(c1[1] * (1 - t) + c2[1] * t)),
+        int(round(c1[2] * (1 - t) + c2[2] * t)),
+    )
+
+
+def _luminance(rgb: tuple[int, int, int]) -> float:
+    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255.0
+
+
+def _parse_color_rgb(name: str) -> tuple[str, tuple[int, int, int]] | None:
+    raw = name.strip().lower()
+    if not raw:
+        return None
+    compact = raw.replace(" ", "").replace("-", "").replace("_", "")
+    if compact in EXTRA_NAMED_COLORS:
+        return compact, EXTRA_NAMED_COLORS[compact]
+    for candidate in (raw, compact):
+        try:
+            rgb = ImageColor.getrgb(candidate)
+            return candidate, (rgb[0], rgb[1], rgb[2])
+        except ValueError:
+            continue
+    return None
+
+
+def resolve_theme_or_color(name: str | None) -> str | None:
+    """Return canonical theme/color name if valid, otherwise None."""
+    if not name:
+        return None
+    key = name.strip().lower()
+    if key in THEMES:
+        return key
+    parsed = _parse_color_rgb(key)
+    if parsed is not None:
+        return parsed[0]
+    return None
+
+
+def _build_palette_from_rgb(name: str, rgb: tuple[int, int, int]) -> ThemePalette:
+    lum = _luminance(rgb)
+    is_light = lum > 0.52
+
+    if is_light:
+        reply_rgb = _mix(rgb, (0, 0, 0), 0.08)
+        border_rgb = _mix(rgb, (0, 0, 0), 0.14)
+        code_rgb = _mix(rgb, (0, 0, 0), 0.10)
+        quote_rgb = _mix(rgb, (0, 0, 0), 0.06)
+        canvas_rgb = _mix(rgb, (0, 0, 0), 0.12)
+        text_primary = (22, 26, 34, 255)
+        text_secondary = (86, 96, 114, 255)
+        # Pick an accent that stands out against light backgrounds
+        accent_rgb = _mix(rgb, (25, 95, 200), 0.65)
+        link_color = (24, 98, 198, 255)
+        code_text = (156, 38, 86, 255)
+        spoiler_bg = (*_mix(rgb, (0, 0, 0), 0.28), 255)
+        palette = LIGHT_SENDER_COLORS
+    else:
+        # Lift dark colors slightly for reply/quote boxes; if pure black, lift toward dark gray
+        lift_target = (255, 255, 255)
+        reply_rgb = _mix(rgb, lift_target, 0.12 if lum < 0.08 else 0.14)
+        border_rgb = _mix(rgb, lift_target, 0.18)
+        code_rgb = _mix(rgb, (0, 0, 0), 0.28) if lum > 0.05 else (24, 26, 34)
+        quote_rgb = _mix(rgb, lift_target, 0.09)
+        canvas_rgb = _mix(rgb, (0, 0, 0), 0.35)
+        text_primary = (248, 250, 253, 255)
+        text_secondary = (196, 206, 222, 255)
+        accent_rgb = _mix(rgb, (140, 205, 255), 0.72)
+        link_color = (145, 208, 255, 255)
+        code_text = (176, 236, 198, 255)
+        spoiler_bg = (*_mix(rgb, lift_target, 0.26), 255)
+        palette = TELEGRAM_SENDER_COLORS
+
+    return ThemePalette(
+        name=name,
+        description=f"Custom {name} bubble",
+        bubble_bg=(*rgb, 255),
+        bubble_border=(*border_rgb, 200),
+        reply_bg=(*reply_rgb, 245),
+        reply_accent=(*accent_rgb, 255),
+        text_primary=text_primary,
+        text_secondary=text_secondary,
+        link_color=link_color,
+        code_bg=(*code_rgb, 255),
+        code_text=code_text,
+        spoiler_bg=spoiler_bg,
+        quote_rail=(*accent_rgb, 255),
+        quote_bg=(*quote_rgb, 240),
+        photo_canvas_bg=(*canvas_rgb, 255),
+        sender_palette=palette,
+    )
+
+
 def get_theme(name: str | None) -> ThemePalette:
     if not name:
         return THEMES["telegram"]
-    return THEMES.get(name.strip().lower(), THEMES["telegram"])
+    key = name.strip().lower()
+    if key in THEMES:
+        return THEMES[key]
+    parsed = _parse_color_rgb(key)
+    if parsed is not None:
+        return _build_palette_from_rgb(parsed[0], parsed[1])
+    return THEMES["telegram"]
 
 
 def sender_color(palette: ThemePalette, sender_id: int) -> tuple[int, int, int, int]:
