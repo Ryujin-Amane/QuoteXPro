@@ -31,6 +31,7 @@ class _PreparedItem:
     bubble_height: int
     content_width: int
     inline_timestamp: bool
+    show_timestamp: bool
 
 
 class PillowQuoteRenderer:
@@ -87,6 +88,7 @@ class PillowQuoteRenderer:
                     or items[idx + 1].sender_name != item.sender_name
                 ),
                 font_name=canonical_font,
+                show_timestamp=(spec.output_kind != "sticker"),
             )
             for idx, item in enumerate(items)
         ]
@@ -96,7 +98,10 @@ class PillowQuoteRenderer:
         max_bubble_w = max(p.bubble_width for p in prepared)
         canvas_w = col_x + max_bubble_w + self.CANVAS_PAD
         total_bubbles_h = sum(p.bubble_height for p in prepared) + self.BUBBLE_GAP * (len(prepared) - 1)
-        canvas_h = self.CANVAS_PAD + total_bubbles_h + self.CANVAS_PAD
+        # Reserve bottom-right clearance in sticker mode so Telegram's own timestamp pill
+        # (e.g. "3:50 PM") never overlaps the last line of message text.
+        sticker_ts_clearance = 34 if spec.output_kind == "sticker" else 0
+        canvas_h = self.CANVAS_PAD + total_bubbles_h + sticker_ts_clearance + self.CANVAS_PAD
 
         bg = (0, 0, 0, 0) if spec.output_kind == "sticker" else palette.photo_canvas_bg
         canvas = Image.new("RGBA", (canvas_w, canvas_h), bg)
@@ -201,6 +206,7 @@ class PillowQuoteRenderer:
         show_header: bool,
         has_tail: bool,
         font_name: str,
+        show_timestamp: bool = True,
     ) -> _PreparedItem:
         max_content_w = self.BUBBLE_MAX_WIDTH - self.BUBBLE_PAD_X * 2
 
@@ -259,9 +265,10 @@ class PillowQuoteRenderer:
         if item.media is not None:
             media_w, media_h = self._measure_media(item.media, max_content_w)
 
-        time_w = measure_text(meta_font, item.timestamp_label) if item.timestamp_label else 0.0
+        ts_label = item.timestamp_label if show_timestamp else ""
+        time_w = measure_text(meta_font, ts_label) if ts_label else 0.0
         inline_ts = bool(
-            item.timestamp_label
+            ts_label
             and lines
             and not lines[-1].is_pre
             and (last_line_w + 22 + time_w) <= max_content_w
@@ -282,7 +289,7 @@ class PillowQuoteRenderer:
             h += media_h + (12 if lines else 4)
         if lines:
             h += int(sum(line.height for line in lines))
-        if item.timestamp_label and not inline_ts:
+        if ts_label and not inline_ts:
             h += 24
         h += self.BUBBLE_PAD_Y
 
@@ -298,6 +305,7 @@ class PillowQuoteRenderer:
             bubble_height=h,
             content_width=content_w,
             inline_timestamp=inline_ts,
+            show_timestamp=show_timestamp,
         )
 
     def _measure_media(self, media: MediaPreview, max_w: int) -> tuple[int, int]:
@@ -463,7 +471,7 @@ class PillowQuoteRenderer:
                 lx += seg.width
             cy += int(line.height)
 
-        if p.item.timestamp_label:
+        if p.item.timestamp_label and p.show_timestamp:
             tw = measure_text(meta_font, p.item.timestamp_label)
             tx = x + p.bubble_width - self.BUBBLE_PAD_X - tw
             if p.inline_timestamp and p.lines:

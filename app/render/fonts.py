@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -245,7 +246,23 @@ class FontRegistry:
                         chosen = fb_font
                         break
                 if chosen is None:
-                    # Drop unrenderable non-ASCII glyph rather than rendering a tofu box
+                    # Try NFKC normalization (converts mathematical bold/mono/fraktur letters to ASCII)
+                    norm = unicodedata.normalize("NFKC", ch)
+                    if norm and norm != ch:
+                        for nch in norm:
+                            ncp = ord(nch)
+                            if primary_cmap is None or ncp in primary_cmap:
+                                n_chosen = primary_font
+                            else:
+                                n_chosen = next((fb for cm, fb in fallbacks if ncp in cm), None)
+                            if n_chosen is not None:
+                                if n_chosen is cur_font:
+                                    buf.append(nch)
+                                else:
+                                    if buf:
+                                        chunks.append(("".join(buf), cur_font))
+                                    buf = [nch]
+                                    cur_font = n_chosen
                     continue
 
             if chosen is cur_font:
