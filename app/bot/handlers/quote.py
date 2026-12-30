@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import aiohttp
-from aiogram import Bot, F, Router, types
+from aiogram import Bot, Router, types
 from aiogram.enums import ChatMemberStatus, ChatType
 from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
@@ -144,16 +144,10 @@ def build_quote_router(
             inline_keyboard=[
                 [
                     InlineKeyboardButton(
-                        text="👨‍💻 Who is the developer of this project?",
-                        callback_data="dev_info",
+                        text="Developer",
+                        url=f"tg://user?id={settings.developer_user_id}",
                     )
-                ],
-                [
-                    InlineKeyboardButton(
-                        text="⭐ GitHub Repository",
-                        url="https://github.com/Ryujin-Amane/QuoteXPro",
-                    )
-                ],
+                ]
             ]
         )
         await message.reply(
@@ -173,43 +167,6 @@ def build_quote_router(
             parse_mode="HTML",
             reply_markup=kb,
         )
-
-    @router.callback_query(F.data == "dev_info")
-    async def cb_dev_info(callback: types.CallbackQuery) -> None:
-        dev_id = settings.developer_user_id
-        handle = f"ID: {dev_id}"
-        profile_url = f"tg://user?id={dev_id}"
-        try:
-            dev_chat = await bot.get_chat(dev_id)
-            if dev_chat.username:
-                handle = f"@{dev_chat.username}"
-                profile_url = f"https://t.me/{dev_chat.username}"
-            elif dev_chat.full_name:
-                handle = dev_chat.full_name
-        except Exception:
-            pass
-
-        await callback.answer(f"Developer: {handle}", show_alert=False)
-        if callback.message:
-            kb = InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [InlineKeyboardButton(text=f"💬 Contact {handle}", url=profile_url)],
-                    [
-                        InlineKeyboardButton(
-                            text="⭐ QuoteXPro on GitHub",
-                            url="https://github.com/Ryujin-Amane/QuoteXPro",
-                        )
-                    ],
-                ]
-            )
-            await callback.message.answer(
-                f"<b>Developer of QuoteXPro</b>\n"
-                f"• Telegram: <a href=\"{profile_url}\">{handle}</a> (<code>{dev_id}</code>)\n"
-                f"• Source: <a href=\"https://github.com/Ryujin-Amane/QuoteXPro\">Ryujin-Amane/QuoteXPro</a>",
-                parse_mode="HTML",
-                reply_markup=kb,
-                disable_web_page_preview=True,
-            )
 
     @router.message(Command("quant"))
     async def cmd_quant(message: types.Message) -> None:
