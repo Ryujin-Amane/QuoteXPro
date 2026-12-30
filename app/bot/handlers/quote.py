@@ -369,7 +369,6 @@ def build_quote_router(
         return [], 0, "Unknown quote command."
 
     async def _render_and_send(
-        self,
         *,
         message: types.Message,
         target_msgs: list[Message],
