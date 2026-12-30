@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 from collections import OrderedDict
@@ -108,10 +109,12 @@ class EmojiStore:
 
         owns_session = session is None
         if session is None:
-            session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4))
+            session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3))
         try:
-            for cl in clusters[:30]:
-                await self._fetch_one(cl, session)
+            await asyncio.gather(
+                *(self._fetch_one(cl, session) for cl in clusters[:30]),
+                return_exceptions=True,
+            )
         finally:
             if owns_session:
                 await session.close()

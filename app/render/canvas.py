@@ -642,17 +642,10 @@ class PillowQuoteRenderer:
 
             resized = canvas.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
-            # Try lossless first
-            buf = BytesIO()
-            resized.save(buf, format="WEBP", lossless=True, method=6)
-            data = buf.getvalue()
-            if len(data) <= STICKER_MAX_BYTES:
-                return RenderOutput(data=data, format="WEBP", width=new_w, height=new_h)
-
-            # Ladder down lossy quality to stay <= 512 KB
+            # Fast high-quality WebP encoding (method=2 avoids 0.1-vCPU bottleneck of lossless method=6)
             for q in (92, 82, 70, 58):
                 buf = BytesIO()
-                resized.save(buf, format="WEBP", lossless=False, quality=q, method=6)
+                resized.save(buf, format="WEBP", lossless=False, quality=q, method=2)
                 data = buf.getvalue()
                 if len(data) <= STICKER_MAX_BYTES:
                     return RenderOutput(data=data, format="WEBP", width=new_w, height=new_h)

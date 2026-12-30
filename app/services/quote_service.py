@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from collections import OrderedDict
+from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Literal
 
 import aiohttp
@@ -16,6 +18,29 @@ from app.render.renderer import MediaPreview, QuoteItem, QuoteSpec, RenderOutput
 from app.services.files import TelegramFileClient
 
 logger = logging.getLogger(__name__)
+
+_AVATAR_MEM_TTL_SEC = 1800.0
+_AVATAR_MEM_MAX = 512
+_avatar_mem: OrderedDict[int, tuple[float, bytes | None]] = OrderedDict()
+
+
+def _get_cached_avatar_mem(user_id: int) -> tuple[bool, bytes | None]:
+    entry = _avatar_mem.get(user_id)
+    if entry is None:
+        return False, None
+    ts, data = entry
+    if monotonic() - ts > _AVATAR_MEM_TTL_SEC:
+        _avatar_mem.pop(user_id, None)
+        return False, None
+    _avatar_mem.move_to_end(user_id)
+    return True, data
+
+
+def _put_cached_avatar_mem(user_id: int, data: bytes | None) -> None:
+    _avatar_mem[user_id] = (monotonic(), data)
+    _avatar_mem.move_to_end(user_id)
+    while len(_avatar_mem) > _AVATAR_MEM_MAX:
+        _avatar_mem.popitem(last=False)
 
 
 def _format_time(dt: datetime | None) -> str:
@@ -34,31 +59,47 @@ async def _resolve_avatar_bytes(
     user_id: int,
     cached_file_id: str | None,
     cached_unique_id: str | None,
+    profile_cached_at: datetime | None = None,
 ) -> bytes | None:
     if bot is None or file_client is None or user_id <= 0:
         return None
 
+    hit, mem_bytes = _get_cached_avatar_mem(user_id)
+    if hit:
+        return mem_bytes
+
     file_id = cached_file_id
-    try:
-        photos = await bot.get_user_profile_photos(user_id, limit=1)
-        if photos.total_count > 0 and photos.photos and photos.photos[0]:
-            smallest_or_med = photos.photos[0][min(1, len(photos.photos[0]) - 1)]
-            if smallest_or_med.file_unique_id != cached_unique_id:
-                file_id = smallest_or_med.file_id
-                async with session_factory() as session:
-                    await upsert_sender_profile(
-                        session,
-                        user_id=user_id,
-                        avatar_file_id=smallest_or_med.file_id,
-                        avatar_unique_id=smallest_or_med.file_unique_id,
-                    )
-                    await session.commit()
-    except Exception as exc:
-        logger.debug("get_user_profile_photos failed for %s: %s", user_id, exc)
+    # Skip Telegram get_user_profile_photos API round-trip when DB profile is fresh (< 1h)
+    profile_fresh = (
+        cached_file_id is not None
+        and profile_cached_at is not None
+        and (datetime.now(UTC) - (profile_cached_at if profile_cached_at.tzinfo else profile_cached_at.replace(tzinfo=UTC)))
+        < timedelta(hours=1)
+    )
+    if not profile_fresh:
+        try:
+            photos = await bot.get_user_profile_photos(user_id, limit=1)
+            if photos.total_count > 0 and photos.photos and photos.photos[0]:
+                smallest_or_med = photos.photos[0][min(1, len(photos.photos[0]) - 1)]
+                if smallest_or_med.file_unique_id != cached_unique_id:
+                    file_id = smallest_or_med.file_id
+                    async with session_factory() as session:
+                        await upsert_sender_profile(
+                            session,
+                            user_id=user_id,
+                            avatar_file_id=smallest_or_med.file_id,
+                            avatar_unique_id=smallest_or_med.file_unique_id,
+                        )
+                        await session.commit()
+        except Exception as exc:
+            logger.debug("get_user_profile_photos failed for %s: %s", user_id, exc)
 
     if not file_id:
+        _put_cached_avatar_mem(user_id, None)
         return None
-    return await file_client.download_avatar_bytes(file_id)
+    data = await file_client.download_avatar_bytes(file_id)
+    _put_cached_avatar_mem(user_id, data)
+    return data
 
 
 async def build_quote_spec_from_messages(
@@ -105,6 +146,7 @@ async def build_quote_spec_from_messages(
                     user_id=sender_id,
                     cached_file_id=profile.avatar_file_id if profile else None,
                     cached_unique_id=profile.avatar_unique_id if profile else None,
+                    profile_cached_at=profile.cached_at if profile else None,
                 )
                 avatar_mem_cache[sender_id] = avatar_bytes
 
