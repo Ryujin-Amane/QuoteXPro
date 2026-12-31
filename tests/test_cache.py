@@ -96,6 +96,26 @@ async def test_writer_queue_reply_chain_and_window(session_factory) -> None:
         assert stats.unique_senders == 3
 
 
+async def test_edited_message_updates_cache(session_factory) -> None:
+    queue = CacheWriterQueue(session_factory)
+    t0 = datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+    t_edit = t0 + timedelta(seconds=15)
+
+    await queue.enqueue([_snap(300, 10, "original text", user_id=7, dt=t0)])
+    await queue.flush_now()
+
+    edited_snap = _snap(300, 10, "edited latest text", user_id=7, dt=t0)
+    edited_snap.edited_at = t_edit
+    await queue.enqueue([edited_snap])
+    await queue.flush_now()
+
+    async with session_factory() as session:
+        msg = await get_message(session, 300, 10)
+        assert msg is not None
+        assert msg.text == "edited latest text"
+        assert msg.edited_at is not None
+
+
 async def test_delete_optout_purge_and_retention(session_factory) -> None:
     queue = CacheWriterQueue(session_factory)
     old_dt = datetime.now(UTC) - timedelta(days=10)

@@ -133,7 +133,16 @@ class CacheWriterQueue:
                 senders_by_id[snap.sender.user_id] = snap.sender
             key = (snap.chat.chat_id, snap.message_id)
             prev = dedup_msgs.get(key)
-            if prev is None or not snap.seen_via_reply or prev.seen_via_reply:
+            is_newer_edit = snap.edited_at is not None and (
+                prev is None or prev.edited_at is None or snap.edited_at >= prev.edited_at
+            )
+            is_direct_over_reply = (
+                prev is not None
+                and not snap.seen_via_reply
+                and prev.seen_via_reply
+                and prev.edited_at is None
+            )
+            if prev is None or is_newer_edit or is_direct_over_reply:
                 dedup_msgs[key] = snap
 
         async with self._session_factory() as session:
@@ -250,7 +259,10 @@ class CacheWriterQueue:
                             Message.reply_to_message_id,
                             m_stmt.excluded.reply_to_message_id,
                         ),
-                        "edited_at": m_stmt.excluded.edited_at,
+                        "edited_at": func.coalesce(
+                            m_stmt.excluded.edited_at,
+                            Message.edited_at,
+                        ),
                         "seen_via_reply": m_stmt.excluded.seen_via_reply,
                     },
                 )

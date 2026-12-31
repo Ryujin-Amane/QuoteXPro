@@ -132,7 +132,17 @@ async def run_app(settings: Settings) -> None:
     logger.info("Starting QuoteXPro polling (drop_pending_updates=False)...")
 
     try:
-        await dp.start_polling(bot, drop_pending_updates=False)
+        await dp.start_polling(
+            bot,
+            drop_pending_updates=False,
+            allowed_updates=[
+                "message",
+                "edited_message",
+                "channel_post",
+                "edited_channel_post",
+                "callback_query",
+            ],
+        )
     finally:
         logger.info("Shutting down QuoteXPro...")
         stop_event.set()
