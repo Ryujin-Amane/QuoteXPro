@@ -32,7 +32,9 @@ def create_engine_and_factory(
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
             pool_recycle=settings.db_pool_recycle_sec,
+            pool_timeout=15,
             pool_pre_ping=True,
+            connect_args={"timeout": 15, "command_timeout": 15},
         )
 
     session_factory = async_sessionmaker(

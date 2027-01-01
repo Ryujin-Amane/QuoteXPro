@@ -33,7 +33,7 @@ services:
       - key: USER_COOLDOWN_SEC
         value: "5"
       - key: SELF_PING_INTERVAL_SEC
-        value: "600"
+        value: "480"
       - key: PRUNE_INTERVAL_SEC
         value: "3600"
       - key: LOG_LEVEL

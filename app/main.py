@@ -94,12 +94,14 @@ async def run_app(settings: Settings) -> None:
         )
     )
 
+    polling_state: dict[str, object] = {"alive": True, "restarts": 0, "last_error": None}
     health_app = create_health_app(
         settings=settings,
         session_factory=session_factory,
         writer_queue=writer_queue,
         observer=observer,
         started_at_monotonic=started_at,
+        polling_state=polling_state,
     )
     runner = web.AppRunner(health_app)
     await runner.setup()
@@ -131,19 +133,35 @@ async def run_app(settings: Settings) -> None:
     await _register_bot_commands(bot)
     logger.info("Starting QuoteXPro polling (drop_pending_updates=False)...")
 
+    backoff = 2.0
     try:
-        await dp.start_polling(
-            bot,
-            drop_pending_updates=False,
-            allowed_updates=[
-                "message",
-                "edited_message",
-                "channel_post",
-                "edited_channel_post",
-                "callback_query",
-            ],
-        )
+        while not stop_event.is_set():
+            try:
+                polling_state["alive"] = True
+                await dp.start_polling(
+                    bot,
+                    drop_pending_updates=False,
+                    allowed_updates=[
+                        "message",
+                        "edited_message",
+                        "channel_post",
+                        "edited_channel_post",
+                        "callback_query",
+                    ],
+                )
+                # Normal clean exit (e.g. SIGTERM)
+                break
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                polling_state["alive"] = False
+                polling_state["restarts"] = int(polling_state["restarts"]) + 1
+                polling_state["last_error"] = str(exc)
+                logger.exception("Polling crashed; restarting in %.1fs", backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2.0, 30.0)
     finally:
+        polling_state["alive"] = False
         logger.info("Shutting down QuoteXPro...")
         stop_event.set()
         for task in (retention_task, keepalive_task):

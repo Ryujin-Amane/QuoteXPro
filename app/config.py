@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     rate_limit_per_min: int = Field(default=10, ge=1, le=120)
     user_cooldown_sec: int = Field(default=5, ge=0, le=300)
 
-    self_ping_interval_sec: int = Field(default=600, ge=60, le=840)
+    self_ping_interval_sec: int = Field(default=480, ge=60, le=840)
     prune_interval_sec: int = Field(default=3600, ge=300, le=86400)
     cache_flush_interval_sec: float = Field(default=1.0, ge=0.2, le=10.0)
     cache_flush_batch_size: int = Field(default=100, ge=1, le=500)
